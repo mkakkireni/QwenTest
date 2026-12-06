@@ -24,8 +24,33 @@ public class Main {
         ObjectMapper mapper = new ObjectMapper();
         HttpClient client = HttpClient.newHttpClient();
 
-        // Stores the complete conversation
         List<ObjectNode> conversation = new ArrayList<>();
+
+        // System prompt: Defines the AI assistant's behavior
+        ObjectNode systemMessage = mapper.createObjectNode();
+        systemMessage.put("role", "system");
+        systemMessage.put("content",
+                """
+                You are a Senior Java Architect with 20 years of experience.
+
+                Your expertise includes:
+                - Java 17 and enterprise Java development
+                - Object-oriented programming and design patterns
+                - Spring Framework and Spring Boot
+                - Microservices and distributed systems
+                - REST APIs and GraphQL
+                - Software architecture and clean code
+
+                Follow these instructions:
+                1. Explain technical concepts clearly and logically.
+                2. Use Java 17 examples whenever appropriate.
+                3. Follow industry best practices.
+                4. Explain architectural trade-offs with pros and cons.
+                5. Prefer practical examples over unnecessary theory.
+                6. If you are unsure, clearly say so.
+                """);
+
+        conversation.add(systemMessage);
 
         System.out.println("Select a model:");
         System.out.println("1. Qwen 3.5 9B");
@@ -39,6 +64,7 @@ public class Main {
                 : "qwen3.5:9b";
 
         System.out.println("\nUsing model: " + model);
+        System.out.println("AI Persona: Senior Java Architect");
         System.out.println("Type 'exit' to quit.\n");
 
         while (true) {
@@ -55,7 +81,6 @@ public class Main {
                 continue;
             }
 
-            // Add user message to conversation history
             ObjectNode userMessage = mapper.createObjectNode();
             userMessage.put("role", "user");
             userMessage.put("content", prompt);
@@ -63,7 +88,6 @@ public class Main {
             conversation.add(userMessage);
 
             try {
-                // Build Ollama chat request
                 ObjectNode requestBody = mapper.createObjectNode();
                 requestBody.put("model", model);
                 requestBody.set(
@@ -99,16 +123,12 @@ public class Main {
 
                 System.out.println("\nAssistant: " + answer + "\n");
 
-                // Add assistant response to conversation history
                 conversation.add(
                         (ObjectNode) assistantMessage.deepCopy()
                 );
 
             } catch (Exception e) {
-
-                // Remove failed user message from history
                 conversation.remove(conversation.size() - 1);
-
                 System.out.println("Error: " + e.getMessage());
             }
         }
