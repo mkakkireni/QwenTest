@@ -1,3 +1,4 @@
+
 package org.murali.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -8,104 +9,111 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Scanner;
 
 public class Main {
 
-    public static void main(String[] args) throws Exception {
+    private static final String API_URL =
+            "http://localhost:11434/api/chat";
+
+    public static void main(String[] args) {
 
         Scanner scanner = new Scanner(System.in);
         ObjectMapper mapper = new ObjectMapper();
+        HttpClient client = HttpClient.newHttpClient();
 
-        HttpClient client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(30))
-                .build();
+        // Stores the complete conversation
+        List<ObjectNode> conversation = new ArrayList<>();
 
-        System.out.println("=================================");
-        System.out.println("       LOCAL AI CHATBOT");
-        System.out.println("=================================");
-
-        System.out.println("Select your LLM model:");
+        System.out.println("Select a model:");
         System.out.println("1. Qwen 3.5 9B");
         System.out.println("2. Llama 3.2");
+        System.out.print("Enter choice: ");
 
-        System.out.print("Enter your choice (1 or 2): ");
-        String choice = scanner.nextLine().trim();
+        String choice = scanner.nextLine();
 
-        String model;
+        String model = choice.equals("2")
+                ? "llama3.2"
+                : "qwen3.5:9b";
 
-        switch (choice) {
-            case "1":
-                model = "qwen3.5:9b";
-                break;
-            case "2":
-                model = "llama3.2";
-                break;
-            default:
-                System.out.println("Invalid selection. Exiting.");
-                scanner.close();
-                return;
-        }
-
-        System.out.println("\nSelected model: " + model);
-        System.out.println("Type 'exit' to quit the chatbot.");
+        System.out.println("\nUsing model: " + model);
+        System.out.println("Type 'exit' to quit.\n");
 
         while (true) {
 
-            System.out.print("\nYou: ");
-            String prompt = scanner.nextLine().trim();
+            System.out.print("You: ");
+            String prompt = scanner.nextLine();
 
             if (prompt.equalsIgnoreCase("exit")) {
-                System.out.println("Chatbot closed.");
                 break;
             }
 
-            if (prompt.isEmpty()) {
-                System.out.println("Please enter a question.");
+            if (prompt.isBlank()) {
+                System.out.println("Please enter a question.\n");
                 continue;
             }
 
-            ObjectNode requestBody = mapper.createObjectNode();
-            requestBody.put("model", model);
-            requestBody.put("prompt", prompt);
-            requestBody.put("stream", false);
+            // Add user message to conversation history
+            ObjectNode userMessage = mapper.createObjectNode();
+            userMessage.put("role", "user");
+            userMessage.put("content", prompt);
 
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(
-                            "http://localhost:11434/api/generate"
-                    ))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(
-                            mapper.writeValueAsString(requestBody)
-                    ))
-                    .timeout(Duration.ofMinutes(3))
-                    .build();
+            conversation.add(userMessage);
 
             try {
+                // Build Ollama chat request
+                ObjectNode requestBody = mapper.createObjectNode();
+                requestBody.put("model", model);
+                requestBody.set(
+                        "messages",
+                        mapper.valueToTree(conversation)
+                );
+                requestBody.put("stream", false);
+
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(API_URL))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(
+                                mapper.writeValueAsString(requestBody)))
+                        .build();
+
                 HttpResponse<String> response = client.send(
                         request,
                         HttpResponse.BodyHandlers.ofString()
                 );
 
                 if (response.statusCode() != 200) {
-                    System.out.println(
-                            "Ollama request failed: " + response.body()
+                    throw new RuntimeException(
+                            "Ollama returned HTTP status: "
+                                    + response.statusCode()
                     );
-                    continue;
                 }
 
                 JsonNode root = mapper.readTree(response.body());
-                String answer = root.path("response").asText();
+                JsonNode assistantMessage = root.path("message");
 
-                System.out.println("\nAI: ");
-                System.out.println(answer);
+                String answer =
+                        assistantMessage.path("content").asText();
+
+                System.out.println("\nAssistant: " + answer + "\n");
+
+                // Add assistant response to conversation history
+                conversation.add(
+                        (ObjectNode) assistantMessage.deepCopy()
+                );
 
             } catch (Exception e) {
+
+                // Remove failed user message from history
+                conversation.remove(conversation.size() - 1);
+
                 System.out.println("Error: " + e.getMessage());
             }
         }
 
         scanner.close();
+        System.out.println("\nChat ended.");
     }
 }
