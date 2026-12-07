@@ -9,7 +9,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.util.ArrayList;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Scanner;
 
@@ -18,95 +18,218 @@ public class Main {
     private static final String API_URL =
             "http://localhost:11434/api/chat";
 
+    private static final String SYSTEM_PROMPT =
+            """
+            You are a Senior Java Architect with 20 years of experience.
+
+            Your expertise includes:
+            - Java 17 and enterprise Java development
+            - Object-oriented programming and design patterns
+            - Spring Framework and Spring Boot
+            - Microservices and distributed systems
+            - REST APIs and GraphQL
+            - Software architecture and clean code
+
+            Follow these instructions:
+            1. Explain technical concepts clearly and logically.
+            2. Use Java 17 examples whenever appropriate.
+            3. Follow industry best practices.
+            4. Explain architectural trade-offs with pros and cons.
+            5. Prefer practical examples over unnecessary theory.
+            6. If you are unsure, clearly say so.
+            """;
+
     public static void main(String[] args) {
 
         Scanner scanner = new Scanner(System.in);
         ObjectMapper mapper = new ObjectMapper();
         HttpClient client = HttpClient.newHttpClient();
 
-        List<ObjectNode> conversation = new ArrayList<>();
+        ConversationRepository repository =
+                new ConversationRepository();
 
-        // System prompt: Defines the AI assistant's behavior
-        ObjectNode systemMessage = mapper.createObjectNode();
-        systemMessage.put("role", "system");
-        systemMessage.put("content",
-                """
-                You are a Senior Java Architect with 20 years of experience.
+        long conversationId;
+        String model;
 
-                Your expertise includes:
-                - Java 17 and enterprise Java development
-                - Object-oriented programming and design patterns
-                - Spring Framework and Spring Boot
-                - Microservices and distributed systems
-                - REST APIs and GraphQL
-                - Software architecture and clean code
+        System.out.println("\n================================");
+        System.out.println("       Welcome to QwenTest");
+        System.out.println("================================\n");
 
-                Follow these instructions:
-                1. Explain technical concepts clearly and logically.
-                2. Use Java 17 examples whenever appropriate.
-                3. Follow industry best practices.
-                4. Explain architectural trade-offs with pros and cons.
-                5. Prefer practical examples over unnecessary theory.
-                6. If you are unsure, clearly say so.
-                """);
+        System.out.println("1. Start New Conversation");
+        System.out.println("2. Resume Existing Conversation");
+        System.out.print("\nEnter choice: ");
 
-        conversation.add(systemMessage);
+        String menuChoice = scanner.nextLine();
 
-        System.out.println("Select a model:");
-        System.out.println("1. Qwen 3.5 9B");
-        System.out.println("2. Llama 3.2");
-        System.out.print("Enter choice: ");
+        try {
 
-        String choice = scanner.nextLine();
+            if (menuChoice.equals("1")) {
 
-        String model = choice.equals("2")
-                ? "llama3.2"
-                : "qwen3.5:9b";
+                // Start a new conversation
+                model = selectModel(scanner);
 
-        System.out.println("\nUsing model: " + model);
-        System.out.println("AI Persona: Senior Java Architect");
-        System.out.println("Type 'exit' to quit.\n");
+                System.out.print("\nEnter conversation title: ");
+                String title = scanner.nextLine().trim();
 
-        while (true) {
+                if (title.isBlank()) {
+                    title = "New Conversation";
+                }
 
-            System.out.print("You: ");
-            String prompt = scanner.nextLine();
+                conversationId = repository.createConversation(
+                        title,
+                        model
+                );
 
-            if (prompt.equalsIgnoreCase("exit")) {
-                break;
+                repository.saveMessage(
+                        conversationId,
+                        "system",
+                        SYSTEM_PROMPT
+                );
+
+                System.out.println(
+                        "\nNew conversation created."
+                );
+
+            } else if (menuChoice.equals("2")) {
+
+                // List existing conversations
+                List<ObjectNode> conversations =
+                        repository.getAllConversations();
+
+                if (conversations.isEmpty()) {
+                    System.out.println(
+                            "No existing conversations found."
+                    );
+                    scanner.close();
+                    return;
+                }
+
+                System.out.println("\nAvailable Conversations:");
+
+                for (ObjectNode conversation : conversations) {
+
+                    System.out.println(
+                            "ID: " + conversation.get("id").asLong()
+                                    + " | Title: "
+                                    + conversation.get("title").asText()
+                                    + " | Model: "
+                                    + conversation.get("model").asText()
+                    );
+                }
+
+                System.out.print(
+                        "\nEnter Conversation ID to resume: "
+                );
+
+                conversationId =
+                        Long.parseLong(scanner.nextLine());
+
+                if (!repository.conversationExists(
+                        conversationId)) {
+
+                    System.out.println(
+                            "Invalid conversation ID."
+                    );
+
+                    scanner.close();
+                    return;
+                }
+
+                // Retrieve the original model
+                model = repository.getConversationModel(
+                        conversationId
+                );
+
+                System.out.println(
+                        "\nResuming conversation ID: "
+                                + conversationId
+                );
+
+                // Load stored conversation history
+                List<ObjectNode> history =
+                        repository.getMessages(conversationId);
+
+                System.out.println(
+                        "Loaded " + history.size()
+                                + " messages from MySQL."
+                );
+
+            } else {
+
+                System.out.println("Invalid menu choice.");
+                scanner.close();
+                return;
             }
 
-            if (prompt.isBlank()) {
-                System.out.println("Please enter a question.\n");
-                continue;
-            }
+            System.out.println("\nUsing model: " + model);
+            System.out.println(
+                    "AI Persona: Senior Java Architect"
+            );
+            System.out.println("Type 'exit' to quit.\n");
 
-            ObjectNode userMessage = mapper.createObjectNode();
-            userMessage.put("role", "user");
-            userMessage.put("content", prompt);
+            // Start interactive chat
+            while (true) {
 
-            conversation.add(userMessage);
+                System.out.print("You: ");
 
-            try {
-                ObjectNode requestBody = mapper.createObjectNode();
+                String prompt = scanner.nextLine();
+
+                if (prompt.equalsIgnoreCase("exit")) {
+                    break;
+                }
+
+                if (prompt.isBlank()) {
+                    System.out.println(
+                            "Please enter a question.\n"
+                    );
+                    continue;
+                }
+
+                // Always retrieve the latest history from MySQL
+                List<ObjectNode> conversation =
+                        repository.getMessages(conversationId);
+
+                ObjectNode userMessage =
+                        mapper.createObjectNode();
+
+                userMessage.put("role", "user");
+                userMessage.put("content", prompt);
+
+                conversation.add(userMessage);
+
+                ObjectNode requestBody =
+                        mapper.createObjectNode();
+
                 requestBody.put("model", model);
+
                 requestBody.set(
                         "messages",
                         mapper.valueToTree(conversation)
                 );
+
                 requestBody.put("stream", false);
 
-                HttpRequest request = HttpRequest.newBuilder()
-                        .uri(URI.create(API_URL))
-                        .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString(
-                                mapper.writeValueAsString(requestBody)))
-                        .build();
+                HttpRequest request =
+                        HttpRequest.newBuilder()
+                                .uri(URI.create(API_URL))
+                                .header(
+                                        "Content-Type",
+                                        "application/json"
+                                )
+                                .POST(
+                                        HttpRequest.BodyPublishers.ofString(
+                                                mapper.writeValueAsString(
+                                                        requestBody
+                                                )
+                                        )
+                                )
+                                .build();
 
-                HttpResponse<String> response = client.send(
-                        request,
-                        HttpResponse.BodyHandlers.ofString()
-                );
+                HttpResponse<String> response =
+                        client.send(
+                                request,
+                                HttpResponse.BodyHandlers.ofString()
+                        );
 
                 if (response.statusCode() != 200) {
                     throw new RuntimeException(
@@ -115,25 +238,66 @@ public class Main {
                     );
                 }
 
-                JsonNode root = mapper.readTree(response.body());
-                JsonNode assistantMessage = root.path("message");
+                JsonNode root =
+                        mapper.readTree(response.body());
+
+                JsonNode assistantMessage =
+                        root.path("message");
+
+                if (!assistantMessage.hasNonNull("content")) {
+                    throw new RuntimeException(
+                            "Ollama returned an empty response."
+                    );
+                }
 
                 String answer =
                         assistantMessage.path("content").asText();
 
-                System.out.println("\nAssistant: " + answer + "\n");
-
-                conversation.add(
-                        (ObjectNode) assistantMessage.deepCopy()
+                // Save successful conversation turn
+                repository.saveConversationTurn(
+                        conversationId,
+                        prompt,
+                        answer
                 );
 
-            } catch (Exception e) {
-                conversation.remove(conversation.size() - 1);
-                System.out.println("Error: " + e.getMessage());
+                repository.saveConversationTurn(
+                        conversationId,
+                        prompt,
+                        answer
+                );
+
+                System.out.println(
+                        "\nAssistant: " + answer + "\n"
+                );
             }
+
+        } catch (Exception e) {
+
+            System.err.println(
+                    "\nApplication error: " + e.getMessage()
+            );
+
+            e.printStackTrace();
+
+        } finally {
+
+            scanner.close();
         }
 
-        scanner.close();
         System.out.println("\nChat ended.");
+    }
+
+    private static String selectModel(Scanner scanner) {
+
+        System.out.println("\nSelect a model:");
+        System.out.println("1. Qwen 3.5 9B");
+        System.out.println("2. Llama 3.2");
+        System.out.print("Enter choice: ");
+
+        String choice = scanner.nextLine();
+
+        return choice.equals("2")
+                ? "llama3.2"
+                : "qwen3.5:9b";
     }
 }
