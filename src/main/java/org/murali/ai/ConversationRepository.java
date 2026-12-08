@@ -258,5 +258,54 @@ public class ConversationRepository {
         }
     }
 
+    // Save the latest successful RAG topic
+    public void saveRagContext(
+            long conversationId,
+            String ragContext) throws SQLException {
+
+        String sql = """
+            UPDATE conversations
+            SET rag_context = ?
+            WHERE id = ?
+            """;
+
+        try (Connection connection = getConnection();
+             PreparedStatement statement =
+                     connection.prepareStatement(sql)) {
+
+            statement.setString(1, ragContext);
+            statement.setLong(2, conversationId);
+
+            statement.executeUpdate();
+        }
+    }
+
+
+    // Retrieve the latest successful RAG topic
+    public String getRagContext(long conversationId)
+            throws SQLException {
+
+        String sql = """
+            SELECT rag_context
+            FROM conversations
+            WHERE id = ?
+            """;
+
+        try (Connection connection = getConnection();
+             PreparedStatement statement =
+                     connection.prepareStatement(sql)) {
+
+            statement.setLong(1, conversationId);
+
+            try (ResultSet resultSet = statement.executeQuery()) {
+
+                if (resultSet.next()) {
+                    return resultSet.getString("rag_context");
+                }
+            }
+        }
+
+        return null;
+    }
 
 }
